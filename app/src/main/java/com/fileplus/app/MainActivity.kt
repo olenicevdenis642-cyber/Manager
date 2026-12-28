@@ -1,75 +1,91 @@
 package com.fileplus.app
 
-import android.accounts.AccountManager
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.StatFs
 import android.provider.Settings
-import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.RecyclerView
+import androidx.core.content.FileProvider
+import com.github.junrar.Junrar
 import net.lingala.zip4j.ZipFile
 import java.io.File
 import java.text.DecimalFormat
-
-data class TileItem(val title: String, val subtitle: String, val iconRes: Int, val actionId: String)
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var gridRecycler: RecyclerView
-    private lateinit var fileListView: ListView
-    private lateinit var toolbarTitle: TextView
-    private lateinit var btnBack: TextView
-    private var currentDir: File? = null
-    private var googleAcc: String? = null
+    private lateinit var listView: ListView
+    private lateinit var titleView: TextView
+    private lateinit var subView: TextView
+    private lateinit var clipBar: LinearLayout
+    private lateinit var clipText: TextView
 
-    private val accLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        if (res.resultCode == RESULT_OK) {
-            val name = res.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
-            if (!name.isNullOrEmpty()) {
-                googleAcc = name
-                Toast.makeText(this, "Подключен: $name", Toast.LENGTH_LONG).show()
-                loadDashboard()
-            }
-        }
-    }
+    private lateinit var tabLocal: Button
+    private lateinit var tabFtp: Button
+    private lateinit var tabTools: Button
+
+    private var mode = "LOCAL"
+    private var currentDir: File = Environment.getExternalStorageDirectory()
+    private var clipFile: File? = null
+    private var clipIsMove = false
+
+    private val ftp = FtpHelper()
+    private var ftpConnected = false
+    private val ioPool = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        gridRecycler = findViewById(R.id.gridRecycler)
-        fileListView = findViewById(R.id.fileListView)
-        toolbarTitle = findViewById(R.id.toolbarTitle)
-        btnBack = findViewById(R.id.btnBack)
-        gridRecycler.layoutManager = GridLayoutManager(this, 3)
 
-        btnBack.setOnClickListener { if (currentDir != null) navigateUp() }
-        findViewById<TextView>(R.id.btnCloudQuick).setOnClickListener { pickGoogle() }
+        listView = findViewById(R.id.mainListView)
+        titleView = findViewById(R.id.toolbarTitle)
+        subView = findViewById(R.id.toolbarSub)
+        clipBar = findViewById(R.id.clipboardBar)
+        clipText = findViewById(R.id.clipboardText)
+
+        tabLocal = findViewById(R.id.tabLocal)
+        tabFtp = findViewById(R.id.tabFtp)
+        tabTools = findViewById(R.id.tabTools)
+
+        tabLocal.setOnClickListener { switchMode("LOCAL") }
+        tabFtp.setOnClickListener { switchMode("FTP") }
+        tabTools.setOnClickListener { switchMode("TOOLS") }
+
+        findViewById<TextView>(R.id.btnNewItem).setOnClickListener { showCreateMenu() }
+        findViewById<Button>(R.id.btnPasteHere).setOnClickListener { pasteClipboard() }
+        findViewById<Button>(R.id.btnCancelClip).setOnClickListener {
+            clipFile = null
+            clipBar.visibility = View.GONE
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (currentDir != null) navigateUp() else finish()
+                if (mode == "LOCAL") {
+                    val root = Environment.getExternalStorageDirectory()
+                    val parent = currentDir.parentFile
+                    if (currentDir != root && parent != null && parent.canRead()) openLocalDir(parent)
+                    else finish()
+                } else if (mode == "FTP" && ftpConnected) {
+                    ioPool.execute {
+                        ftp.parentDir()
+                        runOnUiThread { loadFtpDir() }
+                    }
+                } else finish()
             }
         })
-        checkStorage()
+
+        checkStoragePerm()
+        switchMode("LOCAL")
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (currentDir == null) loadDashboard()
-    }
-
-    private fun checkStorage() {
+    private fun checkStoragePerm() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
             try {
                 startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
@@ -79,107 +95,224 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadDashboard() {
-        currentDir = null
-        toolbarTitle.text = "Файловый менеджер+"
-        btnBack.text = "☰"
-        gridRecycler.visibility = View.VISIBLE
-        fileListView.visibility = View.GONE
+    private fun switchMode(newMode: String) {
+        mode = newMode
+        tabLocal.setTextColor(if (mode == "LOCAL") Color.parseColor("#58A6FF") else Color.parseColor("#8B949E"))
+        tabFtp.setTextColor(if (mode == "FTP") Color.parseColor("#58A6FF") else Color.parseColor("#8B949E"))
+        tabTools.setTextColor(if (mode == "TOOLS") Color.parseColor("#58A6FF") else Color.parseColor("#8B949E"))
 
-        val root = Environment.getExternalStorageDirectory()
-        val stat = StatFs(root.path)
-        val total = stat.blockCountLong * stat.blockSizeLong
-        val used = total - (stat.availableBlocksLong * stat.blockSizeLong)
-        val pct = if (total > 0) ((used * 100) / total).toInt() else 0
-        val dlCount = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).listFiles()?.size ?: 0
-        val cloudTxt = googleAcc?.substringBefore("@") ?: "Выбрать акк"
-
-        val items = listOf(
-            TileItem("Основная па...", "${fmt(used)} / ${fmt(total)}", android.R.drawable.ic_menu_save, "internal"),
-            TileItem("Загрузки", "$dlCount файлов", android.R.drawable.stat_sys_download_done, "downloads"),
-            TileItem("Анализ места", "$pct% занято", android.R.drawable.ic_menu_info_details, "analyze"),
-            TileItem("Фото", "Камера и скрины", android.R.drawable.ic_menu_gallery, "photos"),
-            TileItem("Аудио", "Музыка", android.R.drawable.ic_btn_speak_now, "audio"),
-            TileItem("Видео", "Фильмы и клипы", android.R.drawable.ic_menu_slideshow, "video"),
-            TileItem("Документы", "PDF, DOC, TXT", android.R.drawable.ic_menu_edit, "docs"),
-            TileItem("Программы", "APK файлы", android.R.drawable.sym_def_app_icon, "apks"),
-            TileItem("Новые файлы", "Недавние", android.R.drawable.ic_menu_recent_history, "recent"),
-            TileItem("Облако", cloudTxt, android.R.drawable.ic_menu_upload, "cloud"),
-            TileItem("Удаленные...", "FTP / SMB", android.R.drawable.ic_menu_share, "remote"),
-            TileItem("Доступ из се...", "Локальная сеть", android.R.drawable.ic_menu_compass, "network")
-        )
-
-        gridRecycler.adapter = TileAdapter(items) { item ->
-            when (item.actionId) {
-                "internal" -> openDir(root)
-                "downloads" -> openDir(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS))
-                "photos" -> openDir(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM))
-                "audio" -> openDir(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC))
-                "video" -> openDir(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES))
-                "docs" -> openDir(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS))
-                "apks" -> showFiltered(root, listOf("apk"))
-                "recent" -> showRecent(root)
-                "cloud" -> pickGoogle()
-                "analyze" -> AlertDialog.Builder(this).setTitle("Память").setMessage("Всего: ${fmt(total)}\nЗанято: ${fmt(used)} ($pct%)").setPositiveButton("ОК", null).show()
-                else -> Toast.makeText(this, "Раздел «${item.title}»", Toast.LENGTH_SHORT).show()
-            }
+        when (mode) {
+            "LOCAL" -> openLocalDir(currentDir)
+            "FTP" -> if (!ftpConnected) showFtpLoginDialog() else loadFtpDir()
+            "TOOLS" -> showToolsTab()
         }
     }
 
-    private fun pickGoogle() {
-        accLauncher.launch(AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), false, null, null, null, null))
-    }
-
-    private fun openDir(dir: File) {
+    private fun openLocalDir(dir: File) {
         if (!dir.exists() || !dir.isDirectory) return
         currentDir = dir
-        toolbarTitle.text = dir.name
-        btnBack.text = "←"
-        gridRecycler.visibility = View.GONE
-        fileListView.visibility = View.VISIBLE
-        showFiles(dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList())
-    }
+        titleView.text = "Файл++"
+        subView.text = dir.absolutePath
 
-    private fun showFiltered(root: File, exts: List<String>) {
-        currentDir = root
-        toolbarTitle.text = "Программы (APK)"
-        btnBack.text = "←"
-        gridRecycler.visibility = View.GONE
-        fileListView.visibility = View.VISIBLE
-        val found = mutableListOf<File>()
-        root.walkTopDown().maxDepth(4).forEach { if (it.isFile && exts.contains(it.extension.lowercase())) found.add(it) }
-        showFiles(found)
-    }
+        val files = dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
+        val labels = files.map { f ->
+            val icon = when {
+                f.isDirectory -> "📁"
+                f.extension.lowercase() == "apk" -> "🤖"
+                f.extension.lowercase() in listOf("zip", "rar", "7z") -> "🗜"
+                f.extension.lowercase() in listOf("kt", "java", "js", "py", "xml", "json", "sh", "txt") -> "📝"
+                else -> "📄"
+            }
+            val meta = if (f.isDirectory) "${f.listFiles()?.size ?: 0} элементов" else fmt(f.length())
+            "$icon  ${f.name}\n      $meta"
+        }
 
-    private fun showRecent(root: File) {
-        currentDir = root
-        toolbarTitle.text = "Новые файлы"
-        btnBack.text = "←"
-        gridRecycler.visibility = View.GONE
-        fileListView.visibility = View.VISIBLE
-        val found = mutableListOf<File>()
-        root.walkTopDown().maxDepth(3).forEach { if (it.isFile && !it.name.startsWith(".")) found.add(it) }
-        showFiles(found.sortedByDescending { it.lastModified() }.take(50))
-    }
-
-    private fun showFiles(files: List<File>) {
-        val labels = files.map { (if (it.isDirectory) "📁 " else "📄 ") + "${it.name} (${fmt(it.length())})" }
-        fileListView.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
-        fileListView.setOnItemClickListener { _, _, pos, _ ->
+        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+            override fun getView(pos: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val tv = super.getView(pos, convertView, parent) as TextView
+                tv.setTextColor(Color.parseColor("#E6EDF3"))
+                tv.textSize = 14f
+                return tv
+            }
+        }
+        listView.adapter = adapter
+        listView.setOnItemClickListener { _, _, pos, _ ->
             val f = files[pos]
-            if (f.isDirectory) openDir(f)
-            else if (f.extension.lowercase() == "zip") {
-                ZipFile(f).extractAll(File(f.parentFile, f.nameWithoutExtension).absolutePath)
-                Toast.makeText(this, "Распаковано!", Toast.LENGTH_SHORT).show()
-                currentDir?.let { openDir(it) }
+            if (f.isDirectory) openLocalDir(f) else showFileActions(f)
+        }
+        listView.setOnItemLongClickListener { _, _, pos, _ ->
+            showFileActions(files[pos])
+            true
+        }
+    }
+
+    private fun showFileActions(f: File) {
+        val opts = mutableListOf("Копировать", "Вырезать", "Переименовать", "Запаковать в ZIP", "Удалить")
+        val ext = f.extension.lowercase()
+        if (!f.isDirectory) {
+            if (ext == "apk") {
+                opts.add(0, "Установить APK")
+                opts.add(1, "Открыть в APK / DEX Редакторе")
+            } else if (ext == "zip") opts.add(0, "Распаковать ZIP")
+            else if (ext == "rar") opts.add(0, "Распаковать RAR")
+            else opts.add(0, "Открыть в Редакторе кода")
+            if (ftpConnected) opts.add("Загрузить на FTP")
+        }
+
+        AlertDialog.Builder(this).setTitle(f.name).setItems(opts.toTypedArray()) { _, which ->
+            when (opts[which]) {
+                "Установить APK" -> installApk(f)
+                "Открыть в APK / DEX Редакторе" -> startActivity(Intent(this, ApkEditorActivity::class.java).putExtra("apk_path", f.absolutePath))
+                "Открыть в Редакторе кода" -> startActivity(Intent(this, CodeEditorActivity::class.java).putExtra("file_path", f.absolutePath))
+                "Распаковать ZIP" -> { ZipFile(f).extractAll(File(f.parentFile, f.nameWithoutExtension).absolutePath); openLocalDir(currentDir) }
+                "Распаковать RAR" -> { val d = File(f.parentFile, f.nameWithoutExtension).apply { mkdirs() }; Junrar.extract(f, d); openLocalDir(currentDir) }
+                "Запаковать в ZIP" -> {
+                    val out = File(f.parentFile, "${f.nameWithoutExtension}.zip")
+                    if (f.isDirectory) ZipFile(out).addFolder(f) else ZipFile(out).addFile(f)
+                    openLocalDir(currentDir)
+                }
+                "Копировать" -> setClip(f, false)
+                "Вырезать" -> setClip(f, true)
+                "Переименовать" -> renameDialog(f)
+                "Удалить" -> { f.deleteRecursively(); openLocalDir(currentDir) }
+                "Загрузить на FTP" -> ioPool.execute {
+                    val ok = ftp.upload(f)
+                    runOnUiThread { Toast.makeText(this, if (ok) "Загружено на FTP!" else "Ошибка FTP", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        }.show()
+    }
+
+    private fun installApk(apk: File) {
+        val uri = FileProvider.getUriForFile(this, "com.fileplus.app.provider", apk)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
+    }
+
+    private fun setClip(f: File, move: Boolean) {
+        clipFile = f
+        clipIsMove = move
+        clipText.text = (if (move) "Вырезано: " else "Скопировано: ") + f.name
+        clipBar.visibility = View.VISIBLE
+    }
+
+    private fun pasteClipboard() {
+        val src = clipFile ?: return
+        src.copyRecursively(File(currentDir, src.name), overwrite = true)
+        if (clipIsMove) src.deleteRecursively()
+        clipFile = null
+        clipBar.visibility = View.GONE
+        openLocalDir(currentDir)
+    }
+
+    private fun renameDialog(f: File) {
+        val inp = EditText(this).apply { setText(f.name) }
+        AlertDialog.Builder(this).setTitle("Новое имя").setView(inp)
+            .setPositiveButton("OK") { _, _ -> f.renameTo(File(f.parentFile, inp.text.toString())); openLocalDir(currentDir) }.show()
+    }
+
+    private fun showCreateMenu() {
+        val items = arrayOf("Новая папка", "Новый файл / скрипт (Редактор)", "Подключиться к FTP")
+        AlertDialog.Builder(this).setItems(items) { _, i ->
+            when (i) {
+                0 -> {
+                    val inp = EditText(this).apply { hint = "Имя папки" }
+                    AlertDialog.Builder(this).setTitle("Создать папку").setView(inp)
+                        .setPositiveButton("Создать") { _, _ -> File(currentDir, inp.text.toString()).mkdirs(); openLocalDir(currentDir) }.show()
+                }
+                1 -> startActivity(Intent(this, CodeEditorActivity::class.java))
+                2 -> showFtpLoginDialog()
+            }
+        }.show()
+    }
+
+    private fun showFtpLoginDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 10) }
+        val hostInp = EditText(this).apply { hint = "Хост (напр. 192.168.1.5)" }
+        val portInp = EditText(this).apply { hint = "Порт (21)"; setText("21") }
+        val userInp = EditText(this).apply { hint = "Логин (anonymous)" }
+        val passInp = EditText(this).apply { hint = "Пароль" }
+        box.addView(hostInp); box.addView(portInp); box.addView(userInp); box.addView(passInp)
+
+        AlertDialog.Builder(this).setTitle("Подключение к FTP").setView(box)
+            .setPositiveButton("Войти") { _, _ ->
+                val h = hostInp.text.toString().trim()
+                val p = portInp.text.toString().toIntOrNull() ?: 21
+                val u = userInp.text.toString().ifBlank { "anonymous" }
+                val pw = passInp.text.toString()
+                ioPool.execute {
+                    try {
+                        ftpConnected = ftp.connect(h, p, u, pw)
+                        runOnUiThread {
+                            if (ftpConnected) loadFtpDir()
+                            else Toast.makeText(this, "Ошибка входа FTP", Toast.LENGTH_LONG).show()
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread { Toast.makeText(this, "FTP ошибка: ${e.message}", Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }.show()
+    }
+
+    private fun loadFtpDir() {
+        ioPool.execute {
+            val pwd = ftp.pwd()
+            val files = ftp.listFiles()
+            runOnUiThread {
+                subView.text = "FTP: $pwd"
+                val labels = files.map { (if (it.isDirectory) "📁 " else "📄 ") + "${it.name} (${fmt(it.size)})" }
+                val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+                    override fun getView(pos: Int, v: View?, p: android.view.ViewGroup): View {
+                        return (super.getView(pos, v, p) as TextView).apply { setTextColor(Color.WHITE) }
+                    }
+                }
+                listView.adapter = adapter
+                listView.setOnItemClickListener { _, _, pos, _ ->
+                    val rf = files[pos]
+                    if (rf.isDirectory) ioPool.execute { ftp.changeDir(rf.name); loadFtpDir() }
+                    else {
+                        AlertDialog.Builder(this).setTitle(rf.name)
+                            .setItems(arrayOf("Скачать в Загрузки", "Удалить с сервера")) { _, w ->
+                                ioPool.execute {
+                                    if (w == 0) {
+                                        val dl = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), rf.name)
+                                        ftp.download(rf.name, dl)
+                                        runOnUiThread { Toast.makeText(this, "Скачано в Download!", Toast.LENGTH_SHORT).show() }
+                                    } else {
+                                        ftp.delete(rf.name, rf.isDirectory)
+                                        loadFtpDir()
+                                    }
+                                }
+                            }.show()
+                    }
+                }
             }
         }
     }
 
-    private fun navigateUp() {
-        val root = Environment.getExternalStorageDirectory()
-        val p = currentDir?.parentFile
-        if (currentDir == null || currentDir == root || p == null || !p.canRead()) loadDashboard() else openDir(p)
+    private fun showToolsTab() {
+        subView.text = "Инструменты разработчика"
+        val tools = listOf(
+            "📝  Открыть Редактор кода / JS-Java компилятор",
+            "🌐  Новое подключение к FTP-серверу",
+            "📂  Перейти в папку Загрузки (Download)"
+        )
+        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, tools) {
+            override fun getView(pos: Int, v: View?, p: android.view.ViewGroup): View {
+                return (super.getView(pos, v, p) as TextView).apply { setTextColor(Color.parseColor("#58A6FF")); textSize = 15f }
+            }
+        }
+        listView.adapter = adapter
+        listView.setOnItemClickListener { _, _, pos, _ ->
+            when (pos) {
+                0 -> startActivity(Intent(this, CodeEditorActivity::class.java))
+                1 -> showFtpLoginDialog()
+                2 -> { currentDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS); switchMode("LOCAL") }
+            }
+        }
     }
 
     private fun fmt(b: Long): String {
@@ -188,21 +321,4 @@ class MainActivity : AppCompatActivity() {
         val g = (Math.log10(b.toDouble()) / Math.log10(1024.0)).toInt()
         return DecimalFormat("#,##0.#").format(b / Math.pow(1024.0, g.toDouble())) + " " + u[g]
     }
-}
-
-class TileAdapter(private val items: List<TileItem>, private val onClick: (TileItem) -> Unit) : RecyclerView.Adapter<TileAdapter.VH>() {
-    class VH(v: View) : RecyclerView.ViewHolder(v) {
-        val icon: ImageView = v.findViewById(R.id.tileIcon)
-        val title: TextView = v.findViewById(R.id.tileTitle)
-        val sub: TextView = v.findViewById(R.id.tileSub)
-    }
-    override fun onCreateViewHolder(p: ViewGroup, t: Int) = VH(LayoutInflater.from(p.context).inflate(R.layout.item_tile, p, false))
-    override fun onBindViewHolder(h: VH, p: Int) {
-        val item = items[p]
-        h.icon.setImageResource(item.iconRes)
-        h.title.text = item.title
-        h.sub.text = item.subtitle
-        h.itemView.setOnClickListener { onClick(item) }
-    }
-    override fun getItemCount() = items.size
 }

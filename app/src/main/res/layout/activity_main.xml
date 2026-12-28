@@ -2,67 +2,136 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_white"
+    android:background="#121417"
     android:orientation="vertical">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
-        android:background="@color/top_bar"
+        android:background="#1B1F24"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="14dp">
 
         <TextView
-            android:id="@+id/btnBack"
+            android:id="@+id/btnNav"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingEnd="14dp"
-            android:text="☰"
-            android:textColor="#FFFFFF"
+            android:paddingEnd="12dp"
+            android:text="⚡"
+            android:textColor="#00E676"
             android:textSize="20sp" />
 
-        <TextView
-            android:id="@+id/toolbarTitle"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="Файловый менеджер+"
-            android:textColor="#FFFFFF"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/toolbarTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Файл++"
+                android:textColor="#FFFFFF"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/toolbarSub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="middle"
+                android:singleLine="true"
+                android:text="/storage/emulated/0"
+                android:textColor="#8B949E"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/btnCloudQuick"
+            android:id="@+id/btnNewItem"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:paddingHorizontal="10dp"
-            android:text="☁️"
-            android:textColor="#FFD54F"
-            android:textSize="18sp" />
-
-        <TextView
-            android:id="@+id/btnMenu"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingStart="6dp"
-            android:text="⋮"
-            android:textColor="#FFFFFF"
-            android:textSize="22sp" />
+            android:text="＋"
+            android:textColor="#58A6FF"
+            android:textSize="24sp" />
     </LinearLayout>
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/gridRecycler"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:padding="10dp"
-        android:clipToPadding="false" />
+        android:layout_height="44dp"
+        android:background="#16191D"
+        android:orientation="horizontal">
+        <Button
+            android:id="@+id/tabLocal"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="📁 ФАЙЛЫ"
+            android:textColor="#58A6FF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+        <Button
+            android:id="@+id/tabFtp"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="🌐 FTP"
+            android:textColor="#8B949E"
+            android:textSize="12sp" />
+        <Button
+            android:id="@+id/tabTools"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="🛠 APK / КОД"
+            android:textColor="#8B949E"
+            android:textSize="12sp" />
+    </LinearLayout>
 
     <ListView
-        android:id="@+id/fileListView"
+        android:id="@+id/mainListView"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:visibility="gone" />
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:divider="#21262D"
+        android:dividerHeight="1dp" />
+
+    <LinearLayout
+        android:id="@+id/clipboardBar"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:background="#1F6FEB"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/clipboardText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Буфер: 1 файл"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp" />
+        <Button
+            android:id="@+id/btnPasteHere"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:backgroundTint="#238636"
+            android:text="Вставить"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp" />
+        <Button
+            android:id="@+id/btnCancelClip"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:backgroundTint="#DA3633"
+            android:text="✕"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp" />
+    </LinearLayout>
 </LinearLayout>
