@@ -31,15 +31,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toolbarTitle: TextView
     private lateinit var btnBack: TextView
     private var currentDir: File? = null
-    private var connectedGoogleAccount: String? = null
+    private var googleAcc: String? = null
 
-    private val accountPickerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == RESULT_OK) {
-            val name = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+    private val accLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == RESULT_OK) {
+            val name = res.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
             if (!name.isNullOrEmpty()) {
-                connectedGoogleAccount = name
+                googleAcc = name
                 Toast.makeText(this, "Подключен: $name", Toast.LENGTH_LONG).show()
                 loadDashboard()
             }
@@ -49,7 +47,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-
         gridRecycler = findViewById(R.id.gridRecycler)
         fileListView = findViewById(R.id.fileListView)
         toolbarTitle = findViewById(R.id.toolbarTitle)
@@ -57,14 +54,14 @@ class MainActivity : AppCompatActivity() {
         gridRecycler.layoutManager = GridLayoutManager(this, 3)
 
         btnBack.setOnClickListener { if (currentDir != null) navigateUp() }
-        findViewById<TextView>(R.id.btnCloudQuick).setOnClickListener { pickGoogleAccount() }
+        findViewById<TextView>(R.id.btnCloudQuick).setOnClickListener { pickGoogle() }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (currentDir != null) navigateUp() else finish()
             }
         })
-        checkStoragePermission()
+        checkStorage()
     }
 
     override fun onResume() {
@@ -72,12 +69,10 @@ class MainActivity : AppCompatActivity() {
         if (currentDir == null) loadDashboard()
     }
 
-    private fun checkStoragePermission() {
+    private fun checkStorage() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
             try {
-                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-                intent.data = Uri.parse("package:$packageName")
-                startActivity(intent)
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
             } catch (e: Exception) {
                 startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
             }
@@ -97,10 +92,10 @@ class MainActivity : AppCompatActivity() {
         val used = total - (stat.availableBlocksLong * stat.blockSizeLong)
         val pct = if (total > 0) ((used * 100) / total).toInt() else 0
         val dlCount = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).listFiles()?.size ?: 0
-        val cloudTxt = connectedGoogleAccount?.substringBefore("@") ?: "Выбрать акк"
+        val cloudTxt = googleAcc?.substringBefore("@") ?: "Выбрать акк"
 
         val items = listOf(
-            TileItem("Основная па...", "${formatSize(used)} / ${formatSize(total)}", android.R.drawable.ic_menu_save, "internal"),
+            TileItem("Основная па...", "${fmt(used)} / ${fmt(total)}", android.R.drawable.ic_menu_save, "internal"),
             TileItem("Загрузки", "$dlCount файлов", android.R.drawable.stat_sys_download_done, "downloads"),
             TileItem("Анализ места", "$pct% занято", android.R.drawable.ic_menu_info_details, "analyze"),
             TileItem("Фото", "Камера и скрины", android.R.drawable.ic_menu_gallery, "photos"),
@@ -116,36 +111,33 @@ class MainActivity : AppCompatActivity() {
 
         gridRecycler.adapter = TileAdapter(items) { item ->
             when (item.actionId) {
-                "internal" -> openDirectory(root)
-                "downloads" -> openDirectory(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS))
-                "photos" -> openDirectory(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM))
-                "audio" -> openDirectory(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC))
-                "video" -> openDirectory(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES))
-                "docs" -> openDirectory(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS))
+                "internal" -> openDir(root)
+                "downloads" -> openDir(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS))
+                "photos" -> openDir(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM))
+                "audio" -> openDir(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC))
+                "video" -> openDir(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES))
+                "docs" -> openDir(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS))
                 "apks" -> showFiltered(root, listOf("apk"))
                 "recent" -> showRecent(root)
-                "cloud" -> pickGoogleAccount()
-                "analyze" -> AlertDialog.Builder(this).setTitle("Память")
-                    .setMessage("Всего: ${formatSize(total)}\nЗанято: ${formatSize(used)} ($pct%)").setPositiveButton("ОК", null).show()
+                "cloud" -> pickGoogle()
+                "analyze" -> AlertDialog.Builder(this).setTitle("Память").setMessage("Всего: ${fmt(total)}\nЗанято: ${fmt(used)} ($pct%)").setPositiveButton("ОК", null).show()
                 else -> Toast.makeText(this, "Раздел «${item.title}»", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    private fun pickGoogleAccount() {
-        val intent = AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), false, null, null, null, null)
-        accountPickerLauncher.launch(intent)
+    private fun pickGoogle() {
+        accLauncher.launch(AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), false, null, null, null, null))
     }
 
-    private fun openDirectory(dir: File) {
+    private fun openDir(dir: File) {
         if (!dir.exists() || !dir.isDirectory) return
         currentDir = dir
         toolbarTitle.text = dir.name
         btnBack.text = "←"
         gridRecycler.visibility = View.GONE
         fileListView.visibility = View.VISIBLE
-        val files = dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
-        showFileList(files)
+        showFiles(dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList())
     }
 
     private fun showFiltered(root: File, exts: List<String>) {
@@ -156,7 +148,7 @@ class MainActivity : AppCompatActivity() {
         fileListView.visibility = View.VISIBLE
         val found = mutableListOf<File>()
         root.walkTopDown().maxDepth(4).forEach { if (it.isFile && exts.contains(it.extension.lowercase())) found.add(it) }
-        showFileList(found)
+        showFiles(found)
     }
 
     private fun showRecent(root: File) {
@@ -167,19 +159,19 @@ class MainActivity : AppCompatActivity() {
         fileListView.visibility = View.VISIBLE
         val found = mutableListOf<File>()
         root.walkTopDown().maxDepth(3).forEach { if (it.isFile && !it.name.startsWith(".")) found.add(it) }
-        showFileList(found.sortedByDescending { it.lastModified() }.take(50))
+        showFiles(found.sortedByDescending { it.lastModified() }.take(50))
     }
 
-    private fun showFileList(files: List<File>) {
-        val labels = files.map { (if (it.isDirectory) "📁 " else "📄 ") + "${it.name} (${formatSize(it.length())})" }
+    private fun showFiles(files: List<File>) {
+        val labels = files.map { (if (it.isDirectory) "📁 " else "📄 ") + "${it.name} (${fmt(it.length())})" }
         fileListView.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
         fileListView.setOnItemClickListener { _, _, pos, _ ->
             val f = files[pos]
-            if (f.isDirectory) openDirectory(f)
+            if (f.isDirectory) openDir(f)
             else if (f.extension.lowercase() == "zip") {
                 ZipFile(f).extractAll(File(f.parentFile, f.nameWithoutExtension).absolutePath)
                 Toast.makeText(this, "Распаковано!", Toast.LENGTH_SHORT).show()
-                currentDir?.let { openDirectory(it) }
+                currentDir?.let { openDir(it) }
             }
         }
     }
@@ -187,10 +179,10 @@ class MainActivity : AppCompatActivity() {
     private fun navigateUp() {
         val root = Environment.getExternalStorageDirectory()
         val p = currentDir?.parentFile
-        if (currentDir == null || currentDir == root || p == null || !p.canRead()) loadDashboard() else openDirectory(p)
+        if (currentDir == null || currentDir == root || p == null || !p.canRead()) loadDashboard() else openDir(p)
     }
 
-    private fun formatSize(b: Long): String {
+    private fun fmt(b: Long): String {
         if (b <= 0) return "0 Б"
         val u = arrayOf("Б", "КБ", "МБ", "ГБ", "ТБ")
         val g = (Math.log10(b.toDouble()) / Math.log10(1024.0)).toInt()
@@ -198,8 +190,7 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
-class TileAdapter(private val items: List<TileItem>, private val onClick: (TileItem) -> Unit) :
-    RecyclerView.Adapter<TileAdapter.VH>() {
+class TileAdapter(private val items: List<TileItem>, private val onClick: (TileItem) -> Unit) : RecyclerView.Adapter<TileAdapter.VH>() {
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val icon: ImageView = v.findViewById(R.id.tileIcon)
         val title: TextView = v.findViewById(R.id.tileTitle)
